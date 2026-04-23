@@ -1,0 +1,106 @@
+version: "3.8"
+
+services:
+  # 1. DATABASE (POSTGRESQL)
+  postgresql:
+    container_name: postgresql
+    image: postgres:latest
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB}"
+      POSTGRES_USER: "${POSTGRES_USER}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+      PGDATA: "/var/lib/postgresql/data/postgres"
+    volumes:
+      - db_data:/var/lib/postgresql/data/postgres
+      - ./migrations:/docker-entrypoint-initdb.d
+    env_file:
+      - .env
+    ports:
+      - "${POSTGRES_PORT_MAPPING}:${POSTGRES_PORT}"
+    networks:
+      - service_auth-network
+
+  # 2. CACHE (REDIS)
+  redis:
+    container_name: redis
+    image: redis:alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    networks:
+      - service_auth-network
+
+  # 3. MESSAGE QUEUE (RABBITMQ)
+  rabbitmq:
+    container_name: rabbitmq
+    image: rabbitmq:3-management-alpine
+    restart: unless-stopped
+    ports:
+      - "5672:5672"
+      - "15672:15672" # Giao diện quản lý RabbitMQ
+    networks:
+      - service_auth-network
+
+  # 4. WEB API CHÍNH
+  api_service:
+    container_name: api_service
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: ./third_party/docker/go/Dockerfile
+    env_file:
+      - .env
+    environment:
+      ENV: "dev"
+    ports:
+      - "${PORT}:${PORT}"
+    depends_on:
+      - postgresql
+      - redis
+      - rabbitmq
+    networks:
+      - service_auth-network
+
+  # 5. CRON JOB
+  cron_service:
+    container_name: cron_service
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: ./third_party/docker/go/Dockerfile-cron
+    env_file:
+      - .env
+    environment:
+      ENV: "dev"
+    depends_on:
+      - postgresql
+      - redis
+    networks:
+      - service_auth-network
+
+  # 6. QUEUE SERVICE
+  queue_service:
+    container_name: queue_service
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: ./third_party/docker/go/Dockerfile-queue
+    env_file:
+      - .env
+    environment:
+      ENV: "dev"
+    depends_on:
+      - postgresql
+      - redis
+      - rabbitmq
+    networks:
+      - service_auth-network
+
+volumes:
+  db_data:
+    driver: local
+
+networks:
+  service_auth-network:
+    driver: bridge
